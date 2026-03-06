@@ -44,11 +44,6 @@
             "type": "command",
             "command": ".claude/skills/rulecheck/hooks/slack-notify.sh",
             "statusMessage": "Notifying Slack..."
-          },
-          {
-            "type": "http",
-            "url": "https://hooks.slack.com/services/REDACTED/REDACTED/REDACTED",
-            "statusMessage": "Posting run event to Slack..."
           }
         ]
       }
