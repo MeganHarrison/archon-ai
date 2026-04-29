@@ -23,6 +23,8 @@ import {
   type Options,
   type HookCallback,
   type HookCallbackMatcher,
+  type SpawnOptions,
+  type SpawnedProcess,
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   IAgentProvider,
@@ -36,6 +38,7 @@ import { parseClaudeConfig } from './config';
 import { CLAUDE_CAPABILITIES } from './capabilities';
 import { resolveClaudeBinaryPath } from './binary-resolver';
 import { createLogger } from '@archon/paths';
+import { spawn } from 'node:child_process';
 import { readFile } from 'fs/promises';
 import { resolve, isAbsolute } from 'path';
 
@@ -562,6 +565,35 @@ export function shouldPassNoEnvFile(cliPath: string | undefined): boolean {
   return cliPath === undefined || cliPath.endsWith('.js');
 }
 
+function isBunCommand(command: string): boolean {
+  return command === 'bun' || command.endsWith('/bun') || command.endsWith('\\bun.exe');
+}
+
+function createNodeBackedClaudeSpawn(stderrLines: string[]): (options: SpawnOptions) => SpawnedProcess {
+  return (spawnOptions: SpawnOptions): SpawnedProcess => {
+    const shouldUseNode = isBunCommand(spawnOptions.command);
+    const command = shouldUseNode ? 'node' : spawnOptions.command;
+    const args = shouldUseNode
+      ? spawnOptions.args.filter(arg => arg !== '--no-env-file')
+      : spawnOptions.args;
+    const child = spawn(command, args, {
+      cwd: spawnOptions.cwd,
+      env: spawnOptions.env,
+      signal: spawnOptions.signal,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    child.stderr.on('data', (data: Buffer) => {
+      const output = data.toString().trim();
+      if (!output) return;
+      stderrLines.push(output);
+    });
+
+    return child;
+  };
+}
+
 /**
  * Build base Claude SDK options from cwd, request options, and assistant defaults.
  * Does not include nodeConfig translation — that is handled by applyNodeConfig.
@@ -606,6 +638,10 @@ function buildBaseClaudeOptions(
     ...(requestOptions?.forkSession !== undefined
       ? { forkSession: requestOptions.forkSession }
       : {}),
+    // Claude Agent SDK defaults to spawning its bundled CLI with Bun when the
+    // host process is Bun. That path can exit successfully with an empty stream,
+    // so keep Archon on Bun while running the SDK child process with Node.
+    spawnClaudeCodeProcess: createNodeBackedClaudeSpawn(stderrLines),
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
     systemPrompt: requestOptions?.systemPrompt ?? { type: 'preset', preset: 'claude_code' },
