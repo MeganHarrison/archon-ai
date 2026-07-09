@@ -2,7 +2,7 @@ import { describe, test, expect, mock } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
-import { mkdir, rm, writeFile } from 'fs/promises';
+import { mkdir, rm, writeFile, access } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { validationErrorHook } from './openapi-defaults';
@@ -119,6 +119,27 @@ describe('GET /api/workflows', () => {
     expect(mockDiscoverWorkflows).toHaveBeenCalledWith('/tmp/project', expect.any(Function));
     expect(body.errors).toBeDefined();
     expect(Array.isArray(body.errors)).toBe(true);
+  });
+
+  test('falls back to the nearest ancestor with .archon/workflows when no codebase is registered', async () => {
+    const app = createTestApp();
+    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+
+    mockListCodebases.mockImplementationOnce(async () => []);
+
+    const response = await app.request('/api/workflows');
+    expect(response.status).toBe(200);
+
+    const [resolvedDir] = mockDiscoverWorkflows.mock.calls.at(-1) ?? [];
+    expect(typeof resolvedDir).toBe('string');
+
+    let ancestorHasWorkflowsDir = true;
+    try {
+      await access(join(resolvedDir as string, '.archon', 'workflows'));
+    } catch {
+      ancestorHasWorkflowsDir = false;
+    }
+    expect(ancestorHasWorkflowsDir).toBe(true);
   });
 });
 
@@ -269,6 +290,35 @@ describe('GET /api/workflows/:name', () => {
     expect(typeof wf['name']).toBe('string');
     expect(typeof wf['description']).toBe('string');
     expect(Array.isArray(wf['nodes'])).toBe(true);
+  });
+
+  test('reads project workflow from process.cwd() when no codebase is registered', async () => {
+    const workflowDir = join(process.cwd(), '.archon', 'workflows');
+    const workflowPath = join(workflowDir, 'process-cwd-test.yaml');
+    await mkdir(workflowDir, { recursive: true });
+    await writeFile(
+      workflowPath,
+      'name: process-cwd-test\ndescription: Process cwd fallback\nnodes:\n  - id: plan\n    command: plan\n'
+    );
+
+    try {
+      const app = createTestApp();
+      registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+
+      mockListCodebases.mockImplementationOnce(async () => []);
+      const response = await app.request('/api/workflows/process-cwd-test');
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        source: string;
+        filename: string;
+        workflow: { name: string };
+      };
+      expect(body.source).toBe('project');
+      expect(body.filename).toBe('process-cwd-test.yaml');
+      expect(body.workflow).toBeDefined();
+    } finally {
+      await rm(workflowPath, { force: true });
+    }
   });
 });
 

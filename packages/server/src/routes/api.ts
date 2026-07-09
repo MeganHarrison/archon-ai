@@ -6,9 +6,9 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { streamSSE } from 'hono/streaming';
 import { cors } from 'hono/cors';
 import type { WebAdapter } from '../adapters/web';
-import { rm, readFile, writeFile, unlink, mkdir } from 'fs/promises';
+import { rm, readFile, writeFile, unlink, mkdir, access } from 'fs/promises';
 import { readFileSync } from 'fs';
-import { normalize, join, sep, basename } from 'path';
+import { normalize, join, sep, basename, dirname } from 'path';
 import { randomUUID } from 'crypto';
 import type { Context } from 'hono';
 import type {
@@ -60,6 +60,32 @@ let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('api');
   return cachedLog;
+}
+
+/** Find the nearest ancestor directory that contains a repo-local `.archon/workflows` folder. */
+async function findWorkflowProjectRoot(startDir: string): Promise<string | null> {
+  let currentDir = startDir;
+
+  while (true) {
+    try {
+      await access(join(currentDir, '.archon', 'workflows'));
+      return currentDir;
+    } catch {
+      const parentDir = dirname(currentDir);
+      if (parentDir === currentDir) return null;
+      currentDir = parentDir;
+    }
+  }
+}
+
+/** Resolve the repo path used for workflow reads when the caller did not select a codebase. */
+async function resolveWorkflowReadDir(cwd?: string): Promise<string | null> {
+  if (cwd) return cwd;
+
+  const codebases = await codebaseDb.listCodebases();
+  if (codebases.length > 0) return codebases[0].default_cwd;
+
+  return (await findWorkflowProjectRoot(process.cwd())) ?? process.cwd();
 }
 import * as conversationDb from '@archon/core/db/conversations';
 import * as codebaseDb from '@archon/core/db/codebases';
@@ -1759,7 +1785,7 @@ export function registerApiRoutes(
   registerOpenApiRoute(getWorkflowsRoute, async c => {
     try {
       const cwd = c.req.query('cwd');
-      let workingDir = cwd;
+      let workingDir: string | null = cwd ?? null;
 
       // Validate caller-supplied cwd against registered codebase paths
       if (cwd) {
@@ -1767,11 +1793,7 @@ export function registerApiRoutes(
           return apiError(c, 400, 'Invalid cwd: must match a registered codebase path');
         }
       } else {
-        // Fallback to first codebase's default_cwd
-        const codebases = await codebaseDb.listCodebases();
-        if (codebases.length > 0) {
-          workingDir = codebases[0].default_cwd;
-        }
+        workingDir = await resolveWorkflowReadDir();
       }
 
       if (!workingDir) {
@@ -2225,14 +2247,13 @@ export function registerApiRoutes(
 
     try {
       const cwd = c.req.query('cwd');
-      let workingDir = cwd;
+      let workingDir: string | null = cwd ?? null;
       if (cwd) {
         if (!(await validateCwd(cwd))) {
           return apiError(c, 400, 'Invalid cwd: must match a registered codebase path');
         }
       } else {
-        const codebases = await codebaseDb.listCodebases();
-        if (codebases.length > 0) workingDir = codebases[0].default_cwd;
+        workingDir = await resolveWorkflowReadDir();
       }
 
       const filename = `${name}.yaml`;

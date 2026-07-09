@@ -9,7 +9,7 @@
   "scripts": {
     "cli": "bun --cwd packages/cli src/cli.ts",
     "dev": "bun --filter '*' dev",
-    "dev:server": "bun --filter @archon/server dev",
+    "dev:server": "WEB_UI_DEV=1 bun --filter @archon/server dev",
     "start": "bun --filter @archon/server start",
     "build": "bun --filter '*' build",
     "build:binaries": "bash scripts/build-binaries.sh",

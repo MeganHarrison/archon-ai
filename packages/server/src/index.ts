@@ -584,9 +584,10 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     return c.json({ status: 'ok', active, queuedTotal, maxConcurrent });
   });
 
-  // Serve web UI static files in production
-  // Uses import.meta.dir for absolute path (CWD varies with bun --filter)
-  if (process.env.NODE_ENV === 'production' || !process.env.WEB_UI_DEV) {
+  // Serve the built web UI when not running behind the Vite dev server.
+  // Uses import.meta.dir for absolute path (CWD varies with bun --filter).
+  const shouldServeStaticWeb = process.env.NODE_ENV === 'production' || !process.env.WEB_UI_DEV;
+  if (shouldServeStaticWeb) {
     const { serveStatic } = await import('hono/bun');
     const pathModule = await import('path');
     const webDistPath =
@@ -594,7 +595,24 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       pathModule.join(pathModule.dirname(pathModule.dirname(import.meta.dir)), 'web', 'dist');
 
     if (!existsSync(webDistPath)) {
-      getLog().warn({ webDistPath }, 'web_dist_not_found');
+      const message = 'web_dist_not_found';
+      if (process.env.NODE_ENV === 'production') {
+        getLog().fatal(
+          {
+            webDistPath,
+            hint: 'Build the frontend first with `bun run build:web`, or provide webDistPath.',
+          },
+          message
+        );
+        process.exit(1);
+      }
+      getLog().warn(
+        {
+          webDistPath,
+          hint: 'Set WEB_UI_DEV=1 when using the Vite dev server, or build the frontend with `bun run build:web`.',
+        },
+        message
+      );
     }
 
     app.use('/assets/*', serveStatic({ root: webDistPath }));

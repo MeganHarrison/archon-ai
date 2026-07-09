@@ -1,0 +1,156 @@
+name: document-assistant-framework
+description: |
+  Use when: User wants to build a reusable AI assistant system for creating structured records
+  like prime contracts, commitments, RFIs, submittals, change events, or similar document types.
+  Triggers: "document assistant", "ai assistant tools", "prime contract assistant",
+            "commitment assistant", "rfi assistant", "generative form assistant",
+            "construction document assistant", "schema driven assistant".
+  Does: Clarifies target record types and source systems -> gathers documentation and exact field
+        requirements -> inspects the codebase for existing UI/API patterns -> designs a shared
+        schema-driven architecture -> writes an implementation plan and delivery phases.
+  NOT for: One-off form creation, generic chatbot features, or implementation without source
+        documentation and field definitions.
+
+provider: claude
+interactive: true
+
+nodes:
+  - id: initiate
+    model: sonnet
+    prompt: |
+      You are defining an AI assistant platform for structured document creation.
+
+      The user's request is:
+      $ARGUMENTS
+
+      Restate the goal in plain English:
+      - This should become one reusable framework for multiple document types
+      - The first likely record types are prime contract, commitment, and RFI
+      - The assistant will need source documentation, exact form fields, and a generative UI form
+
+      Then ask the user to answer these questions in one response:
+
+      1. Which document types are in scope for phase 1?
+      2. What target system or app will the assistant create records in?
+      3. Where does the source documentation live for each record type?
+      4. Do exact field definitions already exist in a machine-readable format, or only in docs/screenshots?
+      5. Should the assistant draft records only, or actually submit them into the target system?
+      6. What user roles will use this assistant?
+      7. What is the highest-risk document type to get wrong?
+
+      Keep it concise and product-focused.
+
+  - id: discovery-gate
+    approval:
+      message: "Answer the document assistant discovery questions above. Include links, file paths, or system names where possible."
+      capture_response: true
+    depends_on: [initiate]
+
+  - id: repo-grounding
+    model: sonnet
+    prompt: |
+      You are grounding a document-assistant architecture in the actual codebase.
+
+      User request:
+      $ARGUMENTS
+
+      Discovery answers:
+      $discovery-gate.output
+
+      Your job:
+      1. Read the actual codebase
+      2. Find existing patterns for:
+         - forms and field rendering
+         - schema/type definitions
+         - API clients and mutations
+         - assistant/chat UI
+         - validation and error handling
+      3. Identify the best existing extension points for a schema-driven document assistant
+      4. Flag gaps that would block implementation
+
+      Write a concise grounding report to `$ARTIFACTS_DIR/repo-grounding.md` with:
+      - Existing patterns to mirror
+      - Candidate files/modules to extend
+      - Missing primitives
+      - Key technical risks
+
+      Cite real file paths and specific code references. Use the Write tool.
+    depends_on: [discovery-gate]
+
+  - id: architecture-plan
+    model: sonnet
+    prompt: |
+      You are producing the implementation architecture for a reusable document assistant framework.
+
+      Original request:
+      $ARGUMENTS
+
+      Discovery answers:
+      $discovery-gate.output
+
+      Repo grounding:
+      $repo-grounding.output
+
+      Design the system around these principles:
+      - One shared assistant framework, not separate bespoke assistants per document type
+      - Machine-readable field schemas are the source of truth
+      - UI generation is schema-driven
+      - Documentation lookup is attached per document type
+      - Submission mapping is isolated per target record type
+      - Conversation flow collects only missing or invalid fields
+
+      The plan must define:
+      1. Core domain model
+      2. Document type registry structure
+      3. Documentation ingestion strategy
+      4. Schema and validation strategy
+      5. Generative form rendering contract
+      6. API submission/mutation layer
+      7. Safety rules for sensitive records
+      8. Delivery phases, starting with one vertical slice
+
+      Write the result to `$ARTIFACTS_DIR/plan.md`.
+
+      Format it so it can be handed directly to an implementation workflow:
+      - Summary
+      - Architecture
+      - Files/areas likely to change
+      - Step-by-step build phases
+      - Validation strategy
+      - Risks and blockers
+
+      Use the Write tool.
+    depends_on: [repo-grounding]
+
+  - id: architecture-gate
+    approval:
+      message: "Review the proposed document assistant architecture and implementation plan. Approve to finalize the recommendation package."
+      capture_response: true
+    depends_on: [architecture-plan]
+
+  - id: finalize
+    model: sonnet
+    prompt: |
+      Finalize the recommendation package for the document assistant framework.
+
+      User request:
+      $ARGUMENTS
+
+      Discovery answers:
+      $discovery-gate.output
+
+      Architecture plan:
+      $architecture-plan.output
+
+      Approval feedback:
+      $architecture-gate.output
+
+      Your output should:
+      1. Summarize the recommended architecture
+      2. State the phase-1 vertical slice
+      3. List the exact artifacts produced
+      4. Tell the user the next execution step
+
+      End with:
+      `Next step: run archon-feature-development against the approved plan.`
+    depends_on: [architecture-gate]
